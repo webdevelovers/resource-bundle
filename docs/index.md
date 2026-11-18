@@ -110,7 +110,10 @@ To reduce repetitive configuration, you can use:
   - options: `field` (default = filter name)
 - `DateRangeFilter`
   - type: `date_range`
-  - options: `field` (default = filter name)
+  - options: `field` (default = filter name), `inclusive_from` (default `true`), `inclusive_to` (default `true`)
+- `DatetimeRangeFilter`
+  - type: `datetime_range`
+  - options: `field` (default = filter name), `inclusive_from` (default `true`), `inclusive_to` (default `true`)
 - `EntityFilter`
   - type: `entity`
   - options: `field` (default = filter name), `target`, `multiple`, plus custom options
@@ -124,6 +127,9 @@ To reduce repetitive configuration, you can use:
     method is called (same contract Symfony forms use for enum choices); (2) else, if the enum
     declares a `label(): string` method, it is used as-is (not translated); (3) else, the raw
     `BackedEnum::value` is used as the label.
+- `PredefinedFilter`
+  - type: `predefined`
+  - options: `criteria` (list of criteria tuples: `field`, `operator`, `value`, optional `display_value`)
 
 You can still use the generic `FilterDefinition` (or your own implementations of `FilterDefinitionInterface`) for custom filter types.
 
@@ -157,7 +163,7 @@ This is the base for stable URL-driven states (same parameters => same normalize
 
 Supported operators:
 
-- Criteria: `equals`, `not_equals`, `contains`, `starts_with`, `ends_with`, `in`, `gte`, `lte`
+- Criteria: `equals`, `not_equals`, `contains`, `starts_with`, `ends_with`, `in`, `gte`, `lte`, `gt`, `lt`
 - Constraints: `equals`, `not_equals`, `in`
 
 Provider-specific notes:
@@ -316,7 +322,8 @@ embed `resource_crud_index_search` the same way, passing it the `index` name, a 
 - the template renders the single input/div as a Bootstrap `dropdown`: the "input" itself is the
   chips container (one badge per active criterion, each with its own remove button), and the
   dropdown-menu is the mega-menu, with a filter list column and a value-editor column (operator
-  select + a type-aware value input: text, yes/no select for `boolean`, date for `date_range`).
+  select + a type-aware value input: text, yes/no select for `boolean`, `from`/`to` for
+  `date_range` and `datetime_range`, selectable options for `entity`/`enum`);
   No extra Stimulus controller/JS was required for open/close, since Bootstrap's own
   `data-bs-toggle="dropdown"` already provides this, and the menu naturally re-closes once the
   `IndexSearch` component re-renders after `addCriterion()`;
@@ -346,17 +353,18 @@ embed `resource_crud_index_search` the same way, passing it the `index` name, a 
   event (`data-action="keydown.enter->live#action"`, `data-live-action-param="addCriterion"`),
   so a filter can be applied by pressing <kbd>Enter</kbd> after typing/choosing a value, without
   reaching for the "apply" button;
-- the value input/select is now explicitly bound to the server-side `draftValue` on render too
-  (`value="{{ this.draftValue }}"` for the text/date inputs, a conditional `selected` on the
-  boolean `<option>`s), not just via the `data-model` two-way binding: without it, re-opening the
-  mega-menu through `editCriterion(index)` correctly pre-selected the filter in the left column
-  but rendered an **empty** value editor on the right, since a `data-model`-bound input is only
-  ever set by the Stimulus controller on user input, not by the server-rendered HTML.
+- the value input/select is now explicitly bound to the server-side draft state on render too
+  (for text/boolean/range/entity/enum), not just via the `data-model` two-way binding: without
+  this, re-opening the mega-menu through `editCriterion(index)` correctly pre-selected the filter
+  in the left column but could render an **empty** value editor on the right;
+- `date_range` and `datetime_range` criteria are shown as a single chip per field (instead of two
+  chips for lower/upper bound), with a compact human-readable format (`from ... to ...`) and a
+  dedicated remove action that drops the whole grouped range.
 
 Not implemented yet (left as-is, see Goals/Relationship above for the target design):
 
-- **presets** and **saved filters** (only simple filters are selectable from the mega-menu so
-  far).
+- **saved filters** (presets/predefined filters are implemented and can be applied from the
+  dedicated section in the mega-menu).
 
 ### Preserving search state across navigation (back / previous-next)
 

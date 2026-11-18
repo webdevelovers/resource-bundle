@@ -34,6 +34,9 @@
         .wd-index-search-criterion-remove-wrapper:hover .wd-index-search-criterion-remove,
         .wd-index-search-criterion-remove-wrapper:focus-within .wd-index-search-criterion-remove { opacity: 1; }
         .wd-index-search-criterion-remove-wrapper:active .wd-index-search-criterion-remove { transform: scale(0.85); }
+        .wd-index-search-menu .ts-wrapper.form-select-sm .ts-control {
+            min-height: calc(1.5em + 0.5rem + 2px);
+        }
     </style>
 
     <div
@@ -43,7 +46,7 @@
         aria-expanded="false"
         role="button"
     >
-        {% for criterion in this.criteria %}
+        {% for criterion in this.getDisplayCriteria() %}
             {% set criterionField = criterion.field %}
             {% set criterionLabelKey = 'wd.resource.' ~ resourceName ~ '.field.' ~ criterionField %}
             <span
@@ -51,7 +54,19 @@
             >
                 <span class="wd-index-search-criterion-label">
                     <span class="fw-semibold">{{ criterionLabelKey|trans|capitalize }}:</span>
-                    <span>{{ this.getCriterionDisplayValue(criterion)|trans|capitalize }}</span>
+                    {% if criterion.is_date_range %}
+                        <span>
+                            {% if criterion.from is not empty and criterion.to is not empty %}
+                                {{ 'wd.resource.index.search.operator.gte'|trans|capitalize }} {{ criterion.from }} {{ 'wd.resource.index.search.operator.lte'|trans }} {{ criterion.to }}
+                            {% elseif criterion.from is not empty %}
+                                {{ 'wd.resource.index.search.operator.gte'|trans|capitalize }} {{ criterion.from }}
+                            {% else %}
+                                {{ 'wd.resource.index.search.operator.lte'|trans|capitalize }} {{ criterion.to }}
+                            {% endif %}
+                        </span>
+                    {% else %}
+                        <span>{{ criterion.display_value|trans|capitalize }}</span>
+                    {% endif %}
                 </span>
                 {# <span
                     class="wd-index-search-criterion-edit"
@@ -74,8 +89,8 @@
                     title="{{ 'wd.resource.index.search.remove_filter'|trans|capitalize }}"
                     aria-label="{{ 'wd.resource.index.search.remove_filter'|trans|capitalize }}"
                     data-action="click->live#action:stop"
-                    data-live-action-param="removeCriterion"
-                    data-live-index-param="{{ loop.index0 }}"
+                    data-live-action-param="removeCriteriaGroup"
+                    data-live-indexes-param="{{ criterion.indexes|join(',') }}"
                 >
                     <button
                         type="button"
@@ -96,7 +111,7 @@
             <div class="col-5">
                 <div class="small text-uppercase text-muted mb-1">{{ 'wd.resource.index.search.filters'|trans|capitalize }}</div>
                 <div class="list-group list-group-flush wd-index-search-filter-list">
-                    {% for name, filter in definition.filters %}
+                    {% for name, filter in this.getSimpleFilters() %}
                         {% set filterLabelKey = 'wd.resource.' ~ resourceName ~ '.field.' ~ name %}
                         <button
                             type="button"
@@ -109,6 +124,24 @@
                         </button>
                     {% endfor %}
                 </div>
+
+                {% if this.getPredefinedFilters() is not empty %}
+                    <div class="small text-uppercase text-muted mt-3 mb-1">{{ 'wd.resource.index.search.predefined_filters'|trans|capitalize }}</div>
+                    <div class="list-group list-group-flush wd-index-search-filter-list">
+                        {% for name, filter in this.getPredefinedFilters() %}
+                            {% set label = filter.label ?? name %}
+                            <button
+                                type="button"
+                                class="list-group-item list-group-item-action"
+                                data-action="live#action"
+                                data-live-action-param="applyPredefinedFilter"
+                                data-live-name-param="{{ name }}"
+                            >
+                                {{ label|trans|capitalize }}
+                            </button>
+                        {% endfor %}
+                    </div>
+                {% endif %}
             </div>
 
             <div class="col-7">
@@ -117,16 +150,18 @@
                     {% set draftFilterLabelKey = 'wd.resource.' ~ resourceName ~ '.field.' ~ draftFilter.name %}
                     <div class="small text-uppercase text-muted mb-1">{{ draftFilterLabelKey|trans|capitalize }}</div>
 
-                    <select
-                        class="form-select form-select-sm mb-2"
-                        data-model="draftOperator"
-                    >
-                        {% for operator, operatorLabel in this.getOperatorsFor(draftFilter.type) %}
-                            <option value="{{ operator }}" {{ this.draftOperator == operator ? 'selected' : '' }}>
-                                {{ operatorLabel|trans|capitalize }}
-                            </option>
-                        {% endfor %}
-                    </select>
+                    {% if draftFilter.type not in ['date_range', 'datetime_range'] %}
+                        <select
+                            class="form-select form-select-sm mb-2"
+                            data-model="draftOperator"
+                        >
+                            {% for operator, operatorLabel in this.getOperatorsFor(draftFilter.type) %}
+                                <option value="{{ operator }}" {{ this.draftOperator == operator ? 'selected' : '' }}>
+                                    {{ operatorLabel|trans|capitalize }}
+                                </option>
+                            {% endfor %}
+                        </select>
+                    {% endif %}
 
                     {% if draftFilter.type == 'boolean' %}
                         <select
@@ -154,15 +189,49 @@
                                 </option>
                             {% endfor %}
                         </select>
-                    {% elseif draftFilter.type == 'date_range' %}
-                        <input
-                            type="date"
-                            class="form-control form-control-sm mb-2"
-                            value="{{ this.draftValue }}"
+                    {% elseif draftFilter.type == 'entity' %}
+                        <select
+                            class="form-select form-select-sm mb-2"
                             data-model="draftValue"
+                            data-controller="symfony--ux-autocomplete--autocomplete"
+                            data-symfony--ux-autocomplete--autocomplete-tom-select-options-value='{"create": false, "dropdownParent": "body"}'
                             data-action="keydown.enter->live#action"
                             data-live-action-param="addCriterion"
                         >
+                            <option value="">{{ 'wd.resource.index.search.choose_value'|trans|capitalize }}</option>
+                            {% for option in this.getDraftOptions() %}
+                                {% set optionValue = {'value': option.value, 'label': option.label}|json_encode %}
+                                <option value="{{ optionValue }}" {{ this.draftValue == optionValue ? 'selected' : '' }}>
+                                    {{ option.label|trans|capitalize }}
+                                </option>
+                            {% endfor %}
+                        </select>
+                    {% elseif draftFilter.type in ['date_range', 'datetime_range'] %}
+                        {% set rangeInputType = draftFilter.type == 'datetime_range' ? 'datetime-local' : 'date' %}
+                        <div class="row g-2 mb-2">
+                            <div class="col-12 col-md-6">
+                                <label class="form-label form-label-sm mb-1">{{ 'wd.resource.index.search.operator.gte'|trans|capitalize }}</label>
+                                <input
+                                    type="{{ rangeInputType }}"
+                                    class="form-control form-control-sm"
+                                    value="{{ this.draftValue.from ?? '' }}"
+                                    data-model="draftValue[from]"
+                                    data-action="keydown.enter->live#action"
+                                    data-live-action-param="addCriterion"
+                                >
+                            </div>
+                            <div class="col-12 col-md-6">
+                                <label class="form-label form-label-sm mb-1">{{ 'wd.resource.index.search.operator.lte'|trans|capitalize }}</label>
+                                <input
+                                    type="{{ rangeInputType }}"
+                                    class="form-control form-control-sm"
+                                    value="{{ this.draftValue.to ?? '' }}"
+                                    data-model="draftValue[to]"
+                                    data-action="keydown.enter->live#action"
+                                    data-live-action-param="addCriterion"
+                                >
+                            </div>
+                        </div>
                     {% else %}
                         <input
                             type="text"

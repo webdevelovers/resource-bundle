@@ -7,7 +7,9 @@ namespace WebDevelovers\ResourceBundle\Tests\Index\Definition\Filter;
 use PHPUnit\Framework\TestCase;
 use WebDevelovers\ResourceBundle\Index\Definition\Filter\BooleanFilter;
 use WebDevelovers\ResourceBundle\Index\Definition\Filter\DateRangeFilter;
+use WebDevelovers\ResourceBundle\Index\Definition\Filter\DatetimeRangeFilter;
 use WebDevelovers\ResourceBundle\Index\Definition\Filter\EntityFilter;
+use WebDevelovers\ResourceBundle\Index\Definition\Filter\PredefinedFilter;
 use WebDevelovers\ResourceBundle\Index\Definition\Filter\TextFilter;
 
 final class PredefinedFilterTest extends TestCase
@@ -42,7 +44,29 @@ final class PredefinedFilterTest extends TestCase
         self::assertSame('date_range', $dateRangeFilter->getType());
         self::assertSame([
             'field' => 'createdAt',
+            'inclusive_from' => true,
+            'inclusive_to' => true,
         ], $dateRangeFilter->getOptions());
+    }
+
+    public function testDatetimeRangeFilterBuildsExpectedDefinitionAndSupportsExclusiveBounds(): void
+    {
+        $filter = new DatetimeRangeFilter(
+            name: 'publishedAt',
+            label: 'Pubblicato il',
+            field: 'publicationDate',
+            inclusiveFrom: false,
+            inclusiveTo: false,
+        );
+
+        self::assertSame('publishedAt', $filter->getName());
+        self::assertSame('datetime_range', $filter->getType());
+        self::assertSame('Pubblicato il', $filter->getLabel());
+        self::assertSame([
+            'field' => 'publicationDate',
+            'inclusive_from' => false,
+            'inclusive_to' => false,
+        ], $filter->getOptions());
     }
 
     public function testEntityFilterMergesOptionsWithDefaults(): void
@@ -66,6 +90,28 @@ final class PredefinedFilterTest extends TestCase
             'multiple' => true,
             'search_property' => 'name',
             'label_property' => 'name',
+        ], $filter->getOptions());
+    }
+
+    public function testPredefinedFilterBuildsExpectedDefinition(): void
+    {
+        $filter = new PredefinedFilter(
+            name: 'expiredFor2025',
+            criteria: [
+                ['field' => 'expired', 'operator' => 'equals', 'value' => true],
+                ['field' => 'lastMembershipFeePeriod.labelYear', 'operator' => 'equals', 'value' => 2025],
+            ],
+            label: 'Scaduti per 2025',
+        );
+
+        self::assertSame('expiredFor2025', $filter->getName());
+        self::assertSame('predefined', $filter->getType());
+        self::assertSame('Scaduti per 2025', $filter->getLabel());
+        self::assertSame([
+            'criteria' => [
+                ['field' => 'expired', 'operator' => 'equals', 'value' => true],
+                ['field' => 'lastMembershipFeePeriod.labelYear', 'operator' => 'equals', 'value' => 2025],
+            ],
         ], $filter->getOptions());
     }
 }

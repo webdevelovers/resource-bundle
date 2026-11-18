@@ -27,6 +27,7 @@ wd:
             search:
                 placeholder: cerca...
                 filters: filtri
+                predefined_filters: filtri predefiniti
                 select_filter_hint: seleziona un filtro per impostarne il valore
                 choose_value: scegli un valore
                 apply: applica

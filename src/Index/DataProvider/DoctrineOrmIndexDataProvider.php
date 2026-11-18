@@ -238,6 +238,12 @@ final readonly class DoctrineOrmIndexDataProvider implements IndexDataProviderIn
             'lte' => $queryBuilder
                 ->andWhere(sprintf('%s <= :%s', $expressionPath, $parameterName))
                 ->setParameter($parameterName, $value),
+            'gt' => $queryBuilder
+                ->andWhere(sprintf('%s > :%s', $expressionPath, $parameterName))
+                ->setParameter($parameterName, $value),
+            'lt' => $queryBuilder
+                ->andWhere(sprintf('%s < :%s', $expressionPath, $parameterName))
+                ->setParameter($parameterName, $value),
             default => throw new LogicException(sprintf(
                 'Unsupported criterion operator "%s" for field "%s".',
                 $operator,

@@ -10,6 +10,8 @@ final readonly class DateRangeFilter implements FilterDefinitionInterface
         private string $name,
         private string|null $label = null,
         private string|null $field = null,
+        private bool $inclusiveFrom = true,
+        private bool $inclusiveTo = true,
     ) {
     }
 
@@ -33,6 +35,8 @@ final readonly class DateRangeFilter implements FilterDefinitionInterface
     {
         return [
             'field' => $this->field ?? $this->name,
+            'inclusive_from' => $this->inclusiveFrom,
+            'inclusive_to' => $this->inclusiveTo,
         ];
     }
 }

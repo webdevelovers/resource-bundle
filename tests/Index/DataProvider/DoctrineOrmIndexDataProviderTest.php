@@ -12,6 +12,7 @@ use PHPUnit\Framework\TestCase;
 use WebDevelovers\ResourceBundle\Index\DataProvider\DoctrineOrmIndexDataProvider;
 use WebDevelovers\ResourceBundle\Index\Definition\Filter\BooleanFilter;
 use WebDevelovers\ResourceBundle\Index\Definition\Filter\DateRangeFilter;
+use WebDevelovers\ResourceBundle\Index\Definition\Filter\DatetimeRangeFilter;
 use WebDevelovers\ResourceBundle\Index\Definition\Filter\EntityFilter;
 use WebDevelovers\ResourceBundle\Index\Definition\Filter\TextFilter;
 use WebDevelovers\ResourceBundle\Index\Definition\IndexDefinition;
@@ -86,10 +87,10 @@ final class DoctrineOrmIndexDataProviderTest extends TestCase
 
     public function testProvideCastsNonStringColumnBeforeApplyingTextOperators(): void
     {
-        $mainQuery = $this->createMock(Query::class);
+        $mainQuery = $this->createStub(Query::class);
         $mainQuery->method('getResult')->willReturn([]);
 
-        $countQuery = $this->createMock(Query::class);
+        $countQuery = $this->createStub(Query::class);
         $countQuery->method('getSingleScalarResult')->willReturn('0');
 
         $mainQueryBuilder = $this->createQueryBuilderMock($mainQuery);
@@ -150,6 +151,141 @@ final class DoctrineOrmIndexDataProviderTest extends TestCase
             self::assertStringNotContainsString('LOWER(resource.code)', $condition);
             self::assertStringContainsString("CONCAT('', resource.code)", $condition);
         }
+    }
+
+    public function testProvideAppliesDateRangeBounds(): void
+    {
+        $mainQuery = $this->createStub(Query::class);
+        $mainQuery->method('getResult')->willReturn([]);
+
+        $countQuery = $this->createStub(Query::class);
+        $countQuery->method('getSingleScalarResult')->willReturn('0');
+
+        $mainQueryBuilder = $this->createQueryBuilderMock($mainQuery);
+        $countQueryBuilder = $this->createQueryBuilderMock($countQuery);
+
+        $capturedConditions = [];
+        foreach ([$mainQueryBuilder, $countQueryBuilder] as $queryBuilder) {
+            $queryBuilder
+                ->method('andWhere')
+                ->willReturnCallback(static function (string $condition) use ($queryBuilder, &$capturedConditions) {
+                    $capturedConditions[] = $condition;
+
+                    return $queryBuilder;
+                });
+        }
+
+        $entityManager = $this->createMock(EntityManagerInterface::class);
+        $entityManager
+            ->method('createQueryBuilder')
+            ->willReturnOnConsecutiveCalls($mainQueryBuilder, $countQueryBuilder);
+
+        $entityManager
+            ->method('getClassMetadata')
+            ->with(DummyProduct::class)
+            ->willReturn($this->createStub(ClassMetadata::class));
+
+        $definition = new IndexDefinition(
+            name: 'wd.product_index',
+            resourceClass: DummyProduct::class,
+            filters: [
+                'createdAt' => new DateRangeFilter('createdAt', field: 'createdAt'),
+            ],
+            views: [
+                'table' => new IndexViewDefinition('table', 'table'),
+            ],
+        );
+
+        $state = new IndexState(
+            criteria: [
+                ['field' => 'createdAt', 'operator' => 'gte', 'value' => '2025-01-01'],
+                ['field' => 'createdAt', 'operator' => 'lte', 'value' => '2025-12-31'],
+            ],
+            perPage: 25,
+        );
+
+        $provider = new DoctrineOrmIndexDataProvider($entityManager);
+        $provider->provide($definition, $state);
+
+        self::assertNotEmpty($capturedConditions);
+        self::assertTrue(
+            in_array('resource.createdAt >= :criterion_createdAt_0', $capturedConditions, true),
+        );
+        self::assertTrue(
+            in_array('resource.createdAt <= :criterion_createdAt_1', $capturedConditions, true),
+        );
+    }
+
+    public function testProvideAppliesExclusiveDateAndDatetimeRangeBounds(): void
+    {
+        $mainQuery = $this->createStub(Query::class);
+        $mainQuery->method('getResult')->willReturn([]);
+
+        $countQuery = $this->createStub(Query::class);
+        $countQuery->method('getSingleScalarResult')->willReturn('0');
+
+        $mainQueryBuilder = $this->createQueryBuilderMock($mainQuery);
+        $countQueryBuilder = $this->createQueryBuilderMock($countQuery);
+
+        $capturedConditions = [];
+        foreach ([$mainQueryBuilder, $countQueryBuilder] as $queryBuilder) {
+            $queryBuilder
+                ->method('andWhere')
+                ->willReturnCallback(static function (string $condition) use ($queryBuilder, &$capturedConditions) {
+                    $capturedConditions[] = $condition;
+
+                    return $queryBuilder;
+                });
+        }
+
+        $entityManager = $this->createMock(EntityManagerInterface::class);
+        $entityManager
+            ->method('createQueryBuilder')
+            ->willReturnOnConsecutiveCalls($mainQueryBuilder, $countQueryBuilder);
+
+        $entityManager
+            ->method('getClassMetadata')
+            ->with(DummyProduct::class)
+            ->willReturn($this->createStub(ClassMetadata::class));
+
+        $definition = new IndexDefinition(
+            name: 'wd.product_index',
+            resourceClass: DummyProduct::class,
+            filters: [
+                'createdAt' => new DateRangeFilter('createdAt', field: 'createdAt', inclusiveFrom: false, inclusiveTo: false),
+                'publishedAt' => new DatetimeRangeFilter('publishedAt', field: 'publishedAt', inclusiveFrom: false, inclusiveTo: false),
+            ],
+            views: [
+                'table' => new IndexViewDefinition('table', 'table'),
+            ],
+        );
+
+        $state = new IndexState(
+            criteria: [
+                ['field' => 'createdAt', 'operator' => 'gt', 'value' => '2025-01-01'],
+                ['field' => 'createdAt', 'operator' => 'lt', 'value' => '2025-12-31'],
+                ['field' => 'publishedAt', 'operator' => 'gt', 'value' => '2025-01-01T10:00'],
+                ['field' => 'publishedAt', 'operator' => 'lt', 'value' => '2025-12-31T18:30'],
+            ],
+            perPage: 25,
+        );
+
+        $provider = new DoctrineOrmIndexDataProvider($entityManager);
+        $provider->provide($definition, $state);
+
+        self::assertNotEmpty($capturedConditions);
+        self::assertTrue(
+            in_array('resource.createdAt > :criterion_createdAt_0', $capturedConditions, true),
+        );
+        self::assertTrue(
+            in_array('resource.createdAt < :criterion_createdAt_1', $capturedConditions, true),
+        );
+        self::assertTrue(
+            in_array('resource.publishedAt > :criterion_publishedAt_2', $capturedConditions, true),
+        );
+        self::assertTrue(
+            in_array('resource.publishedAt < :criterion_publishedAt_3', $capturedConditions, true),
+        );
     }
 
     private function createQueryBuilderMock(Query $query): QueryBuilder

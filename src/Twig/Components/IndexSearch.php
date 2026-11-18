@@ -16,12 +16,17 @@ use WebDevelovers\ResourceBundle\Index\Definition\IndexDefinitionInterface;
 use WebDevelovers\ResourceBundle\Index\Registry\IndexRegistryInterface;
 
 use function array_map;
+use function array_filter;
 use function array_values;
+use function explode;
 use function in_array;
 use function is_array;
+use function is_scalar;
 use function is_string;
 use function json_decode;
 use function json_encode;
+use function sprintf;
+use function trim;
 use function str_contains;
 use function str_starts_with;
 
@@ -99,9 +104,14 @@ final class IndexSearch
             return;
         }
 
+        $filterType = $filters[$field]->getType();
+        if ($filterType === 'predefined') {
+            return;
+        }
+
         $this->draftField = $field;
-        $this->draftOperator = $this->getDefaultOperatorFor($filters[$field]->getType());
-        $this->draftValue = null;
+        $this->draftOperator = $this->getDefaultOperatorFor($filterType);
+        $this->draftValue = $this->isRangeFilterType($filterType) ? ['from' => '', 'to' => ''] : null;
         $this->editingIndex = null;
         ++$this->draftVersion;
     }
@@ -133,9 +143,19 @@ final class IndexSearch
             return;
         }
 
+        $filterType = $filters[$field]->getType();
+        $operator = $criterion['operator'] ?? $this->getDefaultOperatorFor($filterType);
+
         $this->draftField = $field;
-        $this->draftOperator = $criterion['operator'] ?? $this->getDefaultOperatorFor($filters[$field]->getType());
-        $this->draftValue = $criterion['display_value'] ?? $criterion['value'] ?? null;
+        $this->draftOperator = $operator;
+        if ($this->isRangeFilterType($filterType)) {
+            $this->draftValue = [
+                'from' => in_array($operator, ['gte', 'gt'], true) ? ($criterion['display_value'] ?? $criterion['value'] ?? '') : '',
+                'to' => in_array($operator, ['lte', 'lt'], true) ? ($criterion['display_value'] ?? $criterion['value'] ?? '') : '',
+            ];
+        } else {
+            $this->draftValue = $criterion['display_value'] ?? $criterion['value'] ?? null;
+        }
         $this->editingIndex = $index;
         ++$this->draftVersion;
     }
@@ -149,6 +169,24 @@ final class IndexSearch
         return $this->getDefinition()->getFilters()[$this->draftField] ?? null;
     }
 
+    /** @return array<string, FilterDefinitionInterface> */
+    public function getSimpleFilters(): array
+    {
+        return array_filter(
+            $this->getDefinition()->getFilters(),
+            static fn (FilterDefinitionInterface $filter): bool => $filter->getType() !== 'predefined',
+        );
+    }
+
+    /** @return array<string, FilterDefinitionInterface> */
+    public function getPredefinedFilters(): array
+    {
+        return array_filter(
+            $this->getDefinition()->getFilters(),
+            static fn (FilterDefinitionInterface $filter): bool => $filter->getType() === 'predefined',
+        );
+    }
+
     /** @return array<string, string> */
     public function getOperatorsFor(string $type): array
     {
@@ -159,9 +197,11 @@ final class IndexSearch
                 'in' => 'wd.resource.index.search.operator.in',
             ],
             'enum', 'choice' => ['equals' => 'wd.resource.index.search.operator.equals'],
-            'date_range' => [
+            'date_range', 'datetime_range' => [
                 'gte' => 'wd.resource.index.search.operator.gte',
                 'lte' => 'wd.resource.index.search.operator.lte',
+                'gt' => 'wd.resource.index.search.operator.gt',
+                'lt' => 'wd.resource.index.search.operator.lt',
             ],
             default => [
                 'contains' => 'wd.resource.index.search.operator.contains',
@@ -177,9 +217,29 @@ final class IndexSearch
     {
         return match ($type) {
             'boolean', 'entity', 'enum', 'choice' => 'equals',
-            'date_range' => 'gte',
+            'date_range', 'datetime_range' => 'gte',
             default => 'contains',
         };
+    }
+
+    private function isRangeFilterType(string $filterType): bool
+    {
+        return in_array($filterType, ['date_range', 'datetime_range'], true);
+    }
+
+    /**
+     * @return array{from: string, to: string}
+     */
+    private function getRangeOperators(FilterDefinitionInterface $filter): array
+    {
+        $options = $filter->getOptions();
+        $inclusiveFrom = isset($options['inclusive_from']) ? (bool) $options['inclusive_from'] : true;
+        $inclusiveTo = isset($options['inclusive_to']) ? (bool) $options['inclusive_to'] : true;
+
+        return [
+            'from' => $inclusiveFrom ? 'gte' : 'gt',
+            'to' => $inclusiveTo ? 'lte' : 'lt',
+        ];
     }
 
     /** @return array<int, array{value: string, label: string}> */
@@ -222,6 +282,71 @@ final class IndexSearch
         return (string) $displayValue;
     }
 
+    /**
+     * @return array<int, array{field: string, display_value: string, indexes: array<int, int>, is_date_range: bool, from: string|null, to: string|null}>
+     */
+    public function getDisplayCriteria(): array
+    {
+        $filters = $this->getDefinition()->getFilters();
+        $displayCriteria = [];
+
+        foreach ($this->criteria as $index => $criterion) {
+            $field = $criterion['field'] ?? null;
+            $operator = $criterion['operator'] ?? null;
+
+            if (! is_string($field) || ! isset($filters[$field])) {
+                continue;
+            }
+
+            $filter = $filters[$field];
+            if (! $this->isRangeFilterType($filter->getType()) || ! in_array($operator, ['gte', 'lte', 'gt', 'lt'], true)) {
+                $displayCriteria[] = [
+                    'field' => $field,
+                    'display_value' => $this->getCriterionDisplayValue($criterion),
+                    'indexes' => [$index],
+                    'is_date_range' => false,
+                    'from' => null,
+                    'to' => null,
+                ];
+
+                continue;
+            }
+
+            $displayIndex = null;
+            foreach ($displayCriteria as $i => $displayCriterion) {
+                if ($displayCriterion['is_date_range'] && $displayCriterion['field'] === $field) {
+                    $displayIndex = $i;
+                    break;
+                }
+            }
+
+            if ($displayIndex === null) {
+                $displayCriteria[] = [
+                    'field' => $field,
+                    'display_value' => '',
+                    'indexes' => [$index],
+                    'is_date_range' => true,
+                    'from' => in_array($operator, ['gte', 'gt'], true) ? $this->getCriterionDisplayValue($criterion) : null,
+                    'to' => in_array($operator, ['lte', 'lt'], true) ? $this->getCriterionDisplayValue($criterion) : null,
+                ];
+
+                continue;
+            }
+
+            if (in_array($operator, ['gte', 'gt'], true)) {
+                $displayCriteria[$displayIndex]['from'] = $this->getCriterionDisplayValue($criterion);
+            }
+
+            if (in_array($operator, ['lte', 'lt'], true)) {
+                $displayCriteria[$displayIndex]['to'] = $this->getCriterionDisplayValue($criterion);
+            }
+
+            $displayCriteria[$displayIndex]['indexes'][] = $index;
+        }
+
+        return $displayCriteria;
+    }
+
     private function normalizeBooleanDisplayValue(mixed $value): string
     {
         return match (true) {
@@ -238,6 +363,52 @@ final class IndexSearch
         $value = $this->draftValue;
 
         if ($field === '') {
+            return;
+        }
+
+        $filter = $this->getDraftFilter();
+
+        if ($filter !== null && $this->isRangeFilterType($filter->getType()) && is_array($value)) {
+            $from = isset($value['from']) && is_string($value['from']) ? trim($value['from']) : '';
+            $to = isset($value['to']) && is_string($value['to']) ? trim($value['to']) : '';
+
+            if ($from === '' && $to === '') {
+                return;
+            }
+
+            $criteria = [];
+            $operators = $this->getRangeOperators($filter);
+
+            if ($from !== '') {
+                $criteria[] = [
+                    'field' => $field,
+                    'operator' => $operators['from'],
+                    'value' => $from,
+                    'display_value' => $from,
+                ];
+            }
+
+            if ($to !== '') {
+                $criteria[] = [
+                    'field' => $field,
+                    'operator' => $operators['to'],
+                    'value' => $to,
+                    'display_value' => $to,
+                ];
+            }
+
+            if ($this->editingIndex !== null && isset($this->criteria[$this->editingIndex])) {
+                unset($this->criteria[$this->editingIndex]);
+                $this->criteria = array_values($this->criteria);
+            }
+
+            foreach ($criteria as $criterion) {
+                $this->criteria[] = $criterion;
+            }
+
+            $this->resetDraft();
+            $this->emitCriteriaChanged();
+
             return;
         }
 
@@ -268,6 +439,79 @@ final class IndexSearch
     }
 
     #[LiveAction]
+    public function applyPredefinedFilter(#[LiveArg]
+    string $name,): void
+    {
+        $definition = $this->getDefinition();
+        $filters = $definition->getFilters();
+        $filter = $filters[$name] ?? null;
+
+        if ($filter === null || $filter->getType() !== 'predefined') {
+            return;
+        }
+
+        $criteria = $filter->getOptions()['criteria'] ?? null;
+        if (! is_array($criteria)) {
+            return;
+        }
+
+        foreach ($criteria as $criterion) {
+            if (! is_array($criterion) || ! isset($criterion['field'], $criterion['operator'], $criterion['value'])) {
+                continue;
+            }
+
+            $rawField = (string) $criterion['field'];
+            $field = $rawField;
+
+            if (! isset($filters[$field]) && str_contains($field, '.')) {
+                $baseField = explode('.', $field)[0] ?? '';
+                if ($baseField !== '' && isset($filters[$baseField])) {
+                    $field = $baseField;
+                }
+            }
+
+            if (! isset($filters[$field])) {
+                continue;
+            }
+
+            $displayValue = $criterion['display_value'] ?? $criterion['value'];
+            $targetFilter = $filters[$field];
+
+            if (
+                ($targetFilter->getType() === 'entity' || $targetFilter->getType() === 'choice' || $targetFilter->getType() === 'enum')
+                && is_scalar($displayValue)
+                && ! is_string($displayValue)
+            ) {
+                $displayValue = sprintf('%s', $displayValue);
+            }
+
+            $newCriterion = [
+                'field' => $field,
+                'operator' => (string) $criterion['operator'],
+                'value' => $criterion['value'],
+                'display_value' => $displayValue,
+            ];
+
+            $existingIndex = null;
+            foreach ($this->criteria as $index => $existingCriterion) {
+                if (($existingCriterion['field'] ?? null) === $newCriterion['field'] && ($existingCriterion['operator'] ?? null) === $newCriterion['operator']) {
+                    $existingIndex = $index;
+                    break;
+                }
+            }
+
+            if ($existingIndex !== null) {
+                $this->criteria[$existingIndex] = $newCriterion;
+                continue;
+            }
+
+            $this->criteria[] = $newCriterion;
+        }
+
+        $this->emitCriteriaChanged();
+    }
+
+    #[LiveAction]
     public function removeCriterion(#[LiveArg]
     int $index,): void
     {
@@ -278,6 +522,31 @@ final class IndexSearch
         unset($this->criteria[$index]);
         $this->criteria = array_values($this->criteria);
 
+        $this->emitCriteriaChanged();
+    }
+
+    #[LiveAction]
+    public function removeCriteriaGroup(#[LiveArg]
+    string $indexes,): void
+    {
+        $groupIndexes = array_map(
+            static fn (string $value): int => (int) trim($value),
+            explode(',', $indexes),
+        );
+
+        foreach ($groupIndexes as $index) {
+            if (! isset($this->criteria[$index])) {
+                continue;
+            }
+
+            unset($this->criteria[$index]);
+        }
+
+        if ($groupIndexes === []) {
+            return;
+        }
+
+        $this->criteria = array_values($this->criteria);
         $this->emitCriteriaChanged();
     }
 
