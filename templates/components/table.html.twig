@@ -49,7 +49,7 @@
                         <div class="dropdown">
                             <button
                                 type="button"
-                                class="btn btn-primary btn-sm dropdown-toggle d-inline-flex align-items-center"
+                                class="btn btn-primary dropdown-toggle d-inline-flex align-items-center"
                                 data-bs-toggle="dropdown"
                                 aria-expanded="false"
                             >
@@ -89,7 +89,7 @@
                                 type="number"
                                 min="1"
                                 max="{{ result.totalItems > 0 ? result.totalItems : 1 }}"
-                                class="form-control form-control-sm text-center px-0"
+                                class="form-control text-center px-0"
                                 value="{{ this.firstItemInput }}"
                                 data-model="on(change)|firstItemInput"
                             >
@@ -100,7 +100,7 @@
                                 type="number"
                                 min="{{ this.firstItem }}"
                                 max="{{ result.totalItems > 0 ? result.totalItems : 1 }}"
-                                class="form-control form-control-sm text-center px-0"
+                                class="form-control text-center px-0"
                                 value="{{ this.lastItemInput }}"
                                 data-model="on(change)|lastItemInput"
                             >
@@ -197,11 +197,11 @@
                 <tbody>
                 {% set selectedIdsList = this.getSelectedIdsList() %}
                 {% for resource in result.items %}
-                    {% set showRoute = this.getShowRouteFor(resource) %}
+                    {% set primaryActionUrl = this.getPrimaryItemActionUrlFor(resource) %}
                     <tr
-                        class="{{ showRoute ? 'cursor-pointer' : '' }}"
-                        {% if showRoute %}
-                            data-href="{{ showRoute }}"
+                        class="{{ primaryActionUrl ? 'cursor-pointer' : '' }}"
+                        {% if primaryActionUrl %}
+                            data-href="{{ primaryActionUrl }}"
                             onclick="if (!event.target.closest('.action-field, a, button, input, select, textarea, label')) { window.location.assign(this.dataset.href); }"
                             onauxclick="if (event.button === 1 && !event.target.closest('.action-field, a, button, input, select, textarea, label')) { window.open(this.dataset.href, '_blank', 'noopener'); }"
                         {% endif %}
@@ -214,7 +214,6 @@
                                         class="form-check-input bulk-select-checkbox"
                                         data-model="on(change)|selectedIds.{{ resource.id }}"
                                         {% if this.isIdSelected(resource.id) %}checked{% endif %}
-                                        value="1"
                                     >
                                 </div>
                             </td>
@@ -231,50 +230,49 @@
                         {% if hasItemActions %}
                             <td class="text-end action-field">
                                 <div class="btn-group btn-group-sm" role="group" aria-label="{{ 'wd.resource.index.aria.item_actions'|trans }}">
-                                    {% if showRoute %}
-                                        <a
-                                            href="{{ showRoute }}"
-                                            class="btn btn-info btn-icon rounded-circle me-1"
-                                            title="{{ 'wd.resource.common.action.show'|trans|capitalize }}"
-                                            aria-label="{{ 'wd.resource.common.action.show'|trans|capitalize }}"
-                                        >
-                                            {{ ux_icon('tabler:eye', { class: 'fs-xl' }) }}
-                                        </a>
-                                    {% endif %}
-
-                                    {% set updateRoute = this.getUpdateRouteFor(resource) %}
-                                    {% if updateRoute %}
-                                        <a
-                                            href="{{ updateRoute }}"
-                                            class="btn btn-warning btn-icon rounded-circle me-1"
-                                            title="{{ 'wd.resource.common.action.update'|trans|capitalize }}"
-                                            aria-label="{{ 'wd.resource.common.action.update'|trans|capitalize }}"
-                                        >
-                                            {{ ux_icon('tabler:pencil', { class: 'fs-xl' }) }}
-                                        </a>
-                                    {% endif %}
-
-                                    {% set deleteRoute = this.getDeleteRouteFor(resource) %}
-                                    {% if deleteRoute %}
-                                        <form
-                                            method="post"
-                                            action="{{ deleteRoute }}"
-                                            class="d-inline"
-                                        >
-                                            <input type="hidden" name="_method" value="DELETE">
-                                            <input type="hidden" name="_csrf_token" value="{{ csrf_token(resource.id) }}">
-                                            <button
-                                                type="submit"
-                                                class="btn btn-danger btn-icon rounded-circle"
-                                                data-action="click->event.stop"
-                                                onclick="return confirm('{{ 'wd.resource.common.confirm.delete'|trans }}')"
-                                                title="{{ 'wd.resource.common.action.delete'|trans|capitalize }}"
-                                                aria-label="{{ 'wd.resource.common.action.delete'|trans|capitalize }}"
+                                    {% for entry in this.getItemActionsFor(resource) %}
+                                        {% set itemAction = entry.action %}
+                                        {% set itemActionUrl = entry.url %}
+                                        {% set itemActionOptions = itemAction.options %}
+                                        {% set itemActionMethod = (itemActionOptions.method ?? 'GET')|upper %}
+                                        {% set itemActionLabel = (itemAction.label ?? ('wd.resource.common.action.' ~ itemAction.name))|trans|capitalize %}
+                                        {% set itemActionButtonClass = itemActionOptions.button_class ?? 'btn-secondary' %}
+                                        {% if itemActionMethod == 'GET' %}
+                                            <a
+                                                href="{{ itemActionUrl }}"
+                                                class="btn {{ itemActionButtonClass }} btn-icon rounded-circle me-1"
+                                                title="{{ itemActionLabel }}"
+                                                aria-label="{{ itemActionLabel }}"
                                             >
-                                                {{ ux_icon('tabler:trash', { class: 'fs-xl' }) }}
-                                            </button>
-                                        </form>
-                                    {% endif %}
+                                                {% if itemAction.icon %}
+                                                    {{ ux_icon(itemAction.icon, { class: 'fs-xl' }) }}
+                                                {% endif %}
+                                            </a>
+                                        {% else %}
+                                            <form
+                                                method="post"
+                                                action="{{ itemActionUrl }}"
+                                                class="d-inline"
+                                            >
+                                                <input type="hidden" name="_method" value="{{ itemActionMethod }}">
+                                                <input type="hidden" name="_csrf_token" value="{{ csrf_token(resource.id) }}">
+                                                <button
+                                                    type="submit"
+                                                    class="btn {{ itemActionButtonClass }} btn-icon rounded-circle me-1"
+                                                    data-action="click->event.stop"
+                                                    {% if itemActionOptions.requires_confirmation ?? false %}
+                                                        onclick="return confirm('{{ (itemActionOptions.confirm_message ?? 'wd.resource.common.confirm.delete')|trans }}')"
+                                                    {% endif %}
+                                                    title="{{ itemActionLabel }}"
+                                                    aria-label="{{ itemActionLabel }}"
+                                                >
+                                                    {% if itemAction.icon %}
+                                                        {{ ux_icon(itemAction.icon, { class: 'fs-xl' }) }}
+                                                    {% endif %}
+                                                </button>
+                                            </form>
+                                        {% endif %}
+                                    {% endfor %}
                                 </div>
                             </td>
                         {% endif %}

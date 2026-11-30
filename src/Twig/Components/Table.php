@@ -16,18 +16,22 @@ use Symfony\UX\LiveComponent\DefaultActionTrait;
 use WebDevelovers\ResourceBundle\Action\ResourceActionCollector;
 use WebDevelovers\ResourceBundle\Action\ResourceActionDescriptor;
 use WebDevelovers\ResourceBundle\Action\ResourceActionType;
+use WebDevelovers\ResourceBundle\Index\Action\ActionDefinitionInterface;
 use WebDevelovers\ResourceBundle\Index\DataProvider\IndexDataProviderInterface;
 use WebDevelovers\ResourceBundle\Index\DataProvider\Option\FilterOptionProviderInterface;
 use WebDevelovers\ResourceBundle\Index\DataProvider\Result\IndexResult;
 use WebDevelovers\ResourceBundle\Index\Definition\IndexDefinitionInterface;
+use WebDevelovers\ResourceBundle\Index\Definition\View\TableViewDefinition;
 use WebDevelovers\ResourceBundle\Index\Registry\IndexRegistryInterface;
 use WebDevelovers\ResourceBundle\Index\State\IndexState;
 use WebDevelovers\ResourceBundle\Index\State\IndexStateNormalizerInterface;
 use WebDevelovers\ResourceBundle\Index\View\IndexViewInterface;
 use WebDevelovers\ResourceBundle\Index\View\IndexViewFactoryInterface;
 
+use function array_key_exists;
 use function array_values;
 use function ceil;
+use function count;
 use function intdiv;
 use function is_array;
 use function json_decode;
@@ -301,30 +305,112 @@ final class Table extends AbstractController
         return $this->generateUrl($routeName);
     }
 
+    /**
+     * An item action is available at all (independently of the resource being
+     * rendered) as soon as its underlying route is configured: the
+     * per-resource authorization check happens later, in
+     * `getItemActionsFor()`, exactly like `show`/`update`/`delete` used to
+     * work before item actions became declarative.
+     */
     public function hasItemActions(): bool
     {
-        return $this->hasRoute('show')
-            || $this->hasRoute('update')
-            || $this->hasRoute('delete');
+        foreach ($this->getItemActionDefinitions() as $action) {
+            if ($this->hasRoute($this->getItemActionRouteKey($action))) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
-    public function getShowRouteFor(object $resource): string|null
+    /**
+     * Resolves, for the given resource, every item action declared on the
+     * current table view that has a configured route the user is granted
+     * access to (`{resourceAlias}.{action name}`), ready to be rendered.
+     *
+     * @return list<array{action: ActionDefinitionInterface, url: string}>
+     */
+    public function getItemActionsFor(object $resource): array
     {
-        if (! $this->isActionGranted('show', $resource)) {
+        $result = [];
+
+        foreach ($this->getItemActionDefinitions() as $action) {
+            $url = $this->getItemActionUrlFor($action, $resource);
+            if ($url === null) {
+                continue;
+            }
+
+            $result[] = ['action' => $action, 'url' => $url];
+        }
+
+        return $result;
+    }
+
+    /**
+     * The URL of the "primary" item action (declared via
+     * `TableViewDefinition::$primaryItemAction`), used by the template to
+     * make the whole row clickable, the same way `show` used to behave
+     * implicitly.
+     */
+    public function getPrimaryItemActionUrlFor(object $resource): string|null
+    {
+        $primaryActionName = $this->getPrimaryItemAction();
+        if ($primaryActionName === null) {
             return null;
         }
 
-        return $this->generateItemRoute('show', $resource);
+        foreach ($this->getItemActionDefinitions() as $action) {
+            if ($action->getName() !== $primaryActionName) {
+                continue;
+            }
+
+            return $this->getItemActionUrlFor($action, $resource);
+        }
+
+        return null;
     }
 
-    public function getUpdateRouteFor(object $resource): string|null
+    public function getPrimaryItemAction(): string|null
     {
-        return $this->generateItemRoute('update', $resource);
+        return $this->getCurrentTableViewDefinition()?->getPrimaryItemAction();
     }
 
-    public function getDeleteRouteFor(object $resource): string|null
+    private function getItemActionUrlFor(ActionDefinitionInterface $action, object $resource): string|null
     {
-        return $this->generateItemRoute('delete', $resource);
+        if (! $this->isActionGranted($action->getName(), $resource)) {
+            return null;
+        }
+
+        return $this->generateItemRoute($this->getItemActionRouteKey($action), $resource);
+    }
+
+    /**
+     * The action's own `route` is the key into the `routes` map passed to
+     * the component (e.g. `show`, `update`, `delete`, or any custom one),
+     * falling back to the action `name` when they match (the common case).
+     */
+    private function getItemActionRouteKey(ActionDefinitionInterface $action): string
+    {
+        return $action->getRoute() ?? $action->getName();
+    }
+
+    /** @return list<ActionDefinitionInterface> */
+    private function getItemActionDefinitions(): array
+    {
+        return $this->getCurrentTableViewDefinition()?->getItemActions() ?? [];
+    }
+
+    private function getCurrentTableViewDefinition(): TableViewDefinition|null
+    {
+        $definition = $this->getDefinition();
+
+        if (! $definition->hasView($this->view)) {
+            return null;
+        }
+
+        $view = $definition->getView($this->view);
+
+        return $view instanceof TableViewDefinition ? $view : null;
     }
 
     public function getFirstItem(): int
@@ -429,8 +515,30 @@ final class Table extends AbstractController
 
     public function updateSelectedCount(): void
     {
+        $this->seedCurrentPageSelection();
         $this->selectedCount = count($this->getSelectedIdsList());
         $this->allSelectedOnPage = $this->isAllSelectedOnPage();
+    }
+
+    /**
+     * Makes sure every id currently rendered on the page has an explicit
+     * boolean entry in `selectedIds`, even when it is not selected.
+     *
+     * The frontend (Symfony UX LiveComponent) only allows writing to a
+     * nested model path (`selectedIds.{id}`) if that path already exists in
+     * the props initially sent to the browser: otherwise `ValueStore::has()`
+     * returns false and the change is rejected client-side, so clicking an
+     * unselected row checkbox would silently fail to trigger a request.
+     */
+    private function seedCurrentPageSelection(): void
+    {
+        foreach ($this->getCurrentPageIds() as $id) {
+            if (array_key_exists($id, $this->selectedIds)) {
+                continue;
+            }
+
+            $this->selectedIds[$id] = false;
+        }
     }
 
     private function isAllSelectedOnPage(): bool

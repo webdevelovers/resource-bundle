@@ -98,6 +98,114 @@ final class ProductTable
 
 `IndexBuilder` helps assembling the definition fluently.
 
+## Item actions (table view)
+
+`TableViewDefinition` (the only `IndexViewDefinitionInterface` implementation provided today, used
+by the `table` view) exposes, besides `fields`:
+
+- `headerActions` (`list<ActionDefinitionInterface>`): actions not tied to a specific row (e.g.
+  "export", rendered above the table — not yet wired into the `Table`/`table.html.twig`
+  component, left as an extension point);
+- `itemActions` (`list<ActionDefinitionInterface>`): actions available **per row** (e.g.
+  show/update/delete, or any custom action), declared by the table/index author instead of being
+  hardcoded by the `Table` component;
+- `primaryItemAction` (`string|null`): the `name` of the `itemActions` entry (if any) used to make
+  the whole row clickable (mirrors the old implicit "row click opens `show`" behavior).
+
+Both `headerActions` and `itemActions` are plain `ActionDefinitionInterface` (`ActionDefinition` is
+the provided implementation) entries:
+
+- `name` (required): the action identifier. It is also the suffix used for the authorization
+  check: the `Table` component checks `isGranted('{resourceAlias}.{name}', $resource)` for every
+  item action, exactly like `show`/`update`/`delete` used to be checked before;
+- `label` (optional): a translation key for the button text/`title`/`aria-label`. Falls back to
+  `wd.resource.common.action.{name}` when omitted;
+- `icon` (optional): a [`ux_icon`](https://symfony.com/bundles/ux-icon/current/index.html) name
+  (e.g. `tabler:eye`);
+- `route` (optional): the **key** used to look up the actual route name inside the `routes` map
+  passed to the `Table` component (the same map already used for `create`), e.g. `route: 'show'`
+  means "use `routes['show']` as the route name". Defaults to `name` when omitted, which covers
+  the common case where the action name and the route key are the same string;
+- `options` (optional, `array<string, mixed>`): action-rendering hints read by
+  `templates/components/table.html.twig`:
+  - `method` (default `GET`): `GET` renders a plain `<a>` link; any other HTTP verb (`DELETE`,
+    `POST`, ...) renders a `<form method="post">` with a hidden `_method` override field and a
+    CSRF token, the same way the old hardcoded "delete" button worked;
+  - `button_class` (default `btn-secondary`): Bootstrap button class(es) for the action;
+  - `requires_confirmation` (default `false`) and `confirm_message` (translation key, default
+    `wd.resource.common.confirm.delete`): when `requires_confirmation` is `true`, the rendered
+    `<form>` button asks for a JS `confirm()` before submitting.
+
+An item action is only rendered for a given row when **both** are true: its `route` key resolves
+to a configured, existing route (`routes[...]`), and the current user is granted
+`{resourceAlias}.{name}` on that specific resource.
+
+Example, reproducing the previous hardcoded show/update/delete behavior explicitly:
+
+```php
+use WebDevelovers\ResourceBundle\Index\Action\ActionDefinition;
+use WebDevelovers\ResourceBundle\Index\Definition\View\TableViewDefinition;
+
+->addView(new TableViewDefinition(
+    fields: [
+        'name' => ['type' => 'string', 'label' => 'Nome'],
+    ],
+    itemActions: [
+        new ActionDefinition(
+            name: 'show',
+            label: 'wd.resource.common.action.show',
+            icon: 'tabler:eye',
+            options: ['button_class' => 'btn-info'],
+        ),
+        new ActionDefinition(
+            name: 'update',
+            label: 'wd.resource.common.action.update',
+            icon: 'tabler:pencil',
+            options: ['button_class' => 'btn-warning'],
+        ),
+        new ActionDefinition(
+            name: 'delete',
+            label: 'wd.resource.common.action.delete',
+            icon: 'tabler:trash',
+            options: [
+                'method' => 'DELETE',
+                'button_class' => 'btn-danger',
+                'requires_confirmation' => true,
+                'confirm_message' => 'wd.resource.common.confirm.delete',
+            ],
+        ),
+    ],
+    primaryItemAction: 'show',
+));
+```
+
+With a custom item action (e.g. a "duplicate" action using its own route key):
+
+```php
+new ActionDefinition(
+    name: 'duplicate',
+    label: 'app.product.action.duplicate',
+    icon: 'tabler:copy',
+    route: 'duplicate', // looks up routes['duplicate']
+    options: ['method' => 'POST', 'button_class' => 'btn-outline-secondary'],
+),
+```
+
+...and declaring the matching route when embedding the `Table` component:
+
+```twig
+{{ component('resource_crud_index_table', {
+    index: 'wd.product_table',
+    resourceAlias: 'app.product',
+    routes: {
+        show: 'app_product_show',
+        update: 'app_product_update',
+        delete: 'app_product_delete',
+        duplicate: 'app_product_duplicate',
+    },
+}) }}
+```
+
 ## Predefined filters
 
 To reduce repetitive configuration, you can use:
